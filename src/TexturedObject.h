@@ -13,6 +13,7 @@
 #include "TexturedObjectConfig.h"
 #include "ofxProgressiveTextureLoad.h"
 #include "ProgressiveTextureLoadQueue.h"
+#include <limits>
 
 #if __cplusplus>=201103L || defined(_MSC_VER)
 #include <unordered_map>
@@ -283,6 +284,9 @@ private:
 	};
 
 	bool hasBeenSetup;
+	// Skip the texture walk until a command/response arrives or an unload is due.
+	bool updateNeeded = false;
+	float nextScheduledUnload = std::numeric_limits<float>::infinity();
 
 	ofxProgressiveTextureLoad* addToLoadQueue( ofTexture* tex, bool mipmap, bool highPriority, const std::string& path);
 

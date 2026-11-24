@@ -74,6 +74,7 @@ ofTexture* TexturedObject::requestTexture(TexturedObjectSize s, int index, bool 
 
 	TextureUnit & texUnit = textures[index].sizes[s];
 	//ofLogNotice("TexturedObject")  << getInfo(texUnit.size, texUnit.index);
+	updateNeeded = true;
 
 	bool addToQueue = resolveQueueRedundancies(texUnit, LOAD_TEXTURE);
 
@@ -100,6 +101,7 @@ void TexturedObject::releaseTexture(TexturedObjectSize s, int index, float delay
 	TextureUnit & texUnit = textures[index].sizes[s];
 
 	if(delay <= 0.0f){
+		updateNeeded = true;
 
 		//lets see if its cancels each other with the last pending command b4 we enque the command
 		bool addToQueue = resolveQueueRedundancies(texUnit, UNLOAD_TEXTURE);
@@ -111,7 +113,9 @@ void TexturedObject::releaseTexture(TexturedObjectSize s, int index, float delay
 			//ofLogNotice("TexturedObject")_NOTICE << "remove last command to queue - they cancel each other with this one" << getInfo(texUnit.size, texUnit.index);
 		}
 	}else{
-		texUnit.scheduledUnloads.push_back(ofGetElapsedTimef() + delay);
+		float unloadTime = ofGetElapsedTimef() + delay;
+		texUnit.scheduledUnloads.push_back(unloadTime);
+		if(unloadTime < nextScheduledUnload) nextScheduledUnload = unloadTime;
 	}
 }
 #pragma mark -
@@ -284,6 +288,11 @@ void TexturedObject::unloadTexture(TextureCommand c, TextureUnit & texUnit){
 #pragma mark -
 
 void TexturedObject::update(float timeNow){
+	if(!updateNeeded && !(nextScheduledUnload < timeNow)) return;
+
+	// Mutations made by event listeners during this update set this flag again.
+	updateNeeded = false;
+	nextScheduledUnload = std::numeric_limits<float>::infinity();
 
 	for(size_t j = 0; j < textures.size(); j++){
 
@@ -294,9 +303,9 @@ void TexturedObject::update(float timeNow){
 			TextureUnit & texUnit = it->second; //out shortcut to the current texUnit
 
 			//see if any of the future scheduled unloads is due
-			for(size_t i = 0; i < texUnit.scheduledUnloads.size(); i++ ){
+			for(size_t i = 0; i < texUnit.scheduledUnloads.size(); ){
 				if( texUnit.scheduledUnloads[i] < timeNow){
-					texUnit.scheduledUnloads.erase(texUnit.scheduledUnloads.begin());
+					texUnit.scheduledUnloads.erase(texUnit.scheduledUnloads.begin() + i);
 					bool addToQueue = resolveQueueRedundancies(texUnit, UNLOAD_TEXTURE);
 					if(addToQueue){
 						//ofLogNotice("TexturedObject") << "SCHEDULED UNLOAD - add UNLOAD command to queue";
@@ -304,6 +313,9 @@ void TexturedObject::update(float timeNow){
 						c.action = UNLOAD_TEXTURE;
 						texUnit.pendingCommands.push_back(c);
 					}
+				}else{
+					if(texUnit.scheduledUnloads[i] < nextScheduledUnload) nextScheduledUnload = texUnit.scheduledUnloads[i];
+					++i;
 				}
 			}
 
@@ -410,6 +422,13 @@ void TexturedObject::update(float timeNow){
 					}
 				}break;
 			}
+			// A state transition can leave commands or responses for the next update.
+			if(!texUnit.loaderResponses.empty() ||
+			   (!texUnit.pendingCommands.empty() &&
+			    (texUnit.state == IDLE || (texUnit.state == LOADING_TEXTURE &&
+			     texUnit.pendingCommands.front().action == UNLOAD_TEXTURE)))){
+				updateNeeded = true;
+			}
 			++it;
 		}
 	}
@@ -441,6 +460,7 @@ void TexturedObject::textureIsReadyToDraw(ofxProgressiveTextureLoad::Progressive
 
 	if(texUnit.state == LOADING_TEXTURE){
 		texUnit.loaderResponses.push_back(e);
+		updateNeeded = true;
 	}else{
 		ofLogNotice("TexturedObject") << "ignoring ready to draw event on canceled texture load" << getInfo(s, index) << " event loadr:" << e.who;
 	}
@@ -457,6 +477,7 @@ void TexturedObject::textureDidLoad(ofxProgressiveTextureLoad::ProgressiveTextur
 
 	TextureUnit & texUnit = textures[index].sizes[s];
 	texUnit.loaderResponses.push_back(e);
+	updateNeeded = true;
 }
 
 
