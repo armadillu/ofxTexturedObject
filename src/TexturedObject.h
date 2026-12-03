@@ -78,6 +78,7 @@ public:
 	/**
 	 YOU MUST CALL THIS from your TexturedObject subclass object when you setup() it;
 	 do so by calling TextureObject::setup(int, TexturedObjectSize);
+	 Call setup on the app thread, where the texture stats registry is maintained.
 
 		numTextures >> how many different textures does this object hold
 		size/s >> for each texture, how many texture sizes are available (ie LOD)

@@ -8,6 +8,11 @@
 
 #include "TexturedObjectStats.h"
 
+namespace {
+	constexpr std::chrono::seconds refreshInterval{15};
+	constexpr size_t imagesPerFrame = 512;
+}
+
 
 TexturedObjectStats& TexturedObjectStats::one(){
 	static TexturedObjectStats instance; // Instantiated on first use.
@@ -16,84 +21,78 @@ TexturedObjectStats& TexturedObjectStats::one(){
 
 
 void TexturedObjectStats::addTextureObject(TexturedObject * obj){
-	mutex.lock();
-	objectTexturesData[obj] = &obj->textures;
-	mutex.unlock();
+	if(registrations.count(obj) == 0){
+		// Put new objects before the cursor so they join the next scan.
+		registrations.emplace(obj, objects.insert(objects.begin(), obj));
+	}
 }
 
 
 void TexturedObjectStats::removeTextureObject(TexturedObject * obj){
-	mutex.lock();
-	auto it = objectTexturesData.find(obj);
-	if (it != objectTexturesData.end() ){
-		objectTexturesData.erase(it);
-	}else{
+	auto it = registrations.find(obj);
+	if(it == registrations.end()){
 		ofLogError("TexturedObjectStats") << "can't removeTextureObject() as it doesn't exist?";
+		return;
 	}
-	mutex.unlock();
+	if(it->second == nextObject){
+		++nextObject;
+		nextImage = 0;
+	}
+	objects.erase(it->second);
+	registrations.erase(it);
 }
 
 
 void TexturedObjectStats::update(){
+	lastSampleFrame = ofGetFrameNum();
+	startScan(Clock::now());
+	scanTextures(std::numeric_limits<size_t>::max());
+}
 
+
+void TexturedObjectStats::startScan(Clock::time_point now){
+	pending = Totals{};
+	nextObject = objects.begin();
+	nextImage = 0;
+	scanInProgress = true;
+	lastScanStart = now;
+}
+
+
+void TexturedObjectStats::scanTextures(size_t imageBudget){
 	TS_START("Texture Stats");
-	pixelsInGPU = 0;
-	loadedTexturesCount = 0;
-	loadedTextureRealCount = 0;
+	// Each step visits one image (all its sizes) or skips one empty object.
+	for(size_t i = 0; i < imageBudget && nextObject != objects.end(); ++i){
+		const auto & textures = (*nextObject)->textures;
+		if(nextImage < textures.size()){
+			for(const auto & entry : textures[nextImage++].sizes){
+				const auto & unit = entry.second;
+				if(unit.loadCount <= 0) continue;
 
-	for(int j = 0 ; j < TEXTURE_OBJECT_NUM_SIZES; j++){
-		countBySize[j] = 0;
-	}
-
-	mutex.lock();
-	for(const auto& it : objectTexturesData){
-
-		auto textures = it.second;
-
-		for(size_t i = 0; i < textures->size(); i++){
-
-			TexturedObject::TexturedObjectSizeUnit & imageSizes = textures->at(i);
-
-			for(const auto& it2 : imageSizes.sizes){
-
-				TexturedObjectSize imgSize = it2.first;
-
-				if(it2.second.loadCount > 0){
-
-					loadedTexturesCount ++;
-					ofTexture * tex = it2.second.texture;
-					if(tex){
-
-						if (tex->isAllocated()) {
-							loadedTextureRealCount++;
-						}
-
-						int w, h;
-#ifndef TARGET_OPENGLES
-						if (tex->texData.textureTarget == GL_TEXTURE_RECTANGLE_ARB) {
-							w = ofNextPow2(tex->getWidth());
-							h = ofNextPow2(tex->getHeight());
-						} else {
-							w = tex->getWidth();
-							h = tex->getHeight();
-						}
-#else
-						w = tex->getWidth();
-						h = tex->getHeight();
-#endif
-
-						int numC = ofGetNumChannelsFromGLFormat(ofGetGLFormatFromInternal(tex->texData.glInternalFormat));
-						pixelsInGPU += w * h * numC;
-						if (tex->hasMipmap()) {
-							pixelsInGPU *= 1.3333; //mipmaps take 33% more memory
-						}
-					}
-					countBySize[imgSize] ++;
+				++pending.loadedTexturesCount;
+				if(entry.first >= 0 && entry.first < TEXTURE_OBJECT_NUM_SIZES){
+					++pending.countBySize[entry.first];
 				}
+				const ofTexture * tex = unit.texture;
+				if(!tex || !tex->isAllocated()) continue;
+
+				++pending.loadedTextureRealCount;
+				const auto & data = tex->texData;
+				int channels = ofGetNumChannelsFromGLFormat(ofGetGLFormatFromInternal(data.glInternalFormat));
+				uint64_t bytes = uint64_t(data.tex_w) * uint64_t(data.tex_h) * channels;
+				// Estimate mipmap storage for this texture alone.
+				pending.bytesInGPU += bytes + (tex->hasMipmap() ? bytes / 3 : 0);
 			}
 		}
+		if(nextImage == textures.size()){
+			++nextObject;
+			nextImage = 0;
+		}
 	}
-	mutex.unlock();
+	if(nextObject == objects.end()){
+		cachedStats = formatStats(pending);
+		scanInProgress = false;
+	}
 	TS_STOP("Texture Stats");
 }
 
@@ -103,27 +102,34 @@ void TexturedObjectStats::draw(int x, int y){
 }
 
 
-std::string TexturedObjectStats::getStatsAsText() {
-
-	//not all the time TODO!
-	if (ofGetFrameNum() % 30 == 0) {
-		update();
-	}
-
-	std::string msg;
-	uint64_t usedBytes = pixelsInGPU;
-
-	msg = "Loaded Textures (retainCount): " + ofToString(loadedTexturesCount) +
-	"\nLoaded Textures (ofTexture*): " + ofToString(loadedTextureRealCount);
-	msg += "\nUsed Vram: " + bytesToHumanReadable(usedBytes, 2) + "\n";
-
-	for (int i = 0; i < TEXTURE_OBJECT_NUM_SIZES; i++) {
-		if(countBySize[(TexturedObjectSize)i] > 0){
-			msg += "  +" + TexturedObject::toString((TexturedObjectSize)i) + ": " + ofToString(countBySize[(TexturedObjectSize)i]) + "\n";
+std::string TexturedObjectStats::getStatsAsText(){
+	const uint64_t frame = ofGetFrameNum();
+	if(frame != lastSampleFrame){
+		lastSampleFrame = frame;
+		if(!scanInProgress){
+			const auto now = Clock::now();
+			if(cachedStats.empty() || now - lastScanStart >= refreshInterval){
+				startScan(now);
+			}
+		}
+		if(scanInProgress){
+			scanTextures(imagesPerFrame);
 		}
 	}
+	return cachedStats.empty() ? "Collecting texture stats..." : cachedStats;
+}
 
-	msg = msg.substr(0, msg.size() - 1);
+
+std::string TexturedObjectStats::formatStats(const Totals & totals){
+	std::string msg = "Loaded Textures (retainCount): " + ofToString(totals.loadedTexturesCount) +
+	"\nLoaded Textures (ofTexture*): " + ofToString(totals.loadedTextureRealCount);
+	msg += "\nUsed Vram: " + bytesToHumanReadable(totals.bytesInGPU, 2);
+
+	for(int i = 0; i < TEXTURE_OBJECT_NUM_SIZES; ++i){
+		if(totals.countBySize[i] > 0){
+			msg += "\n  +" + TexturedObject::toString((TexturedObjectSize)i) + ": " + ofToString(totals.countBySize[i]);
+		}
+	}
 	return msg;
 }
 

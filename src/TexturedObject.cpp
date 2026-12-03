@@ -161,6 +161,10 @@ bool TexturedObject::resolveQueueRedundancies(TextureUnit& texUnit, TextureActio
 
 TexturedObject::~TexturedObject(){
 
+	if(hasBeenSetup){
+		TexturedObjectStats::one().removeTextureObject(this);
+	}
+
 	//ofLogNotice("TexturedObject") << "destructor TexturedObject we have " << textures.size() << " textures " << this;
 	for(size_t i = 0; i < textures.size(); i++){
 		map<TexturedObjectSize, TextureUnit>::iterator it = textures[i].sizes.begin();
@@ -171,11 +175,6 @@ TexturedObject::~TexturedObject(){
 		}
 	}
 	textures.clear();
-
-	if(hasBeenSetup){
-		//ofRemoveListener(ofEvents().update, this, &TexturedObject::update, OF_EVENT_ORDER_BEFORE_APP);
-		TexturedObjectStats::one().removeTextureObject(this);
-	}
 }
 
 
