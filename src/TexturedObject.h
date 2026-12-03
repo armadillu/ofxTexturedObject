@@ -13,6 +13,7 @@
 #include "TexturedObjectConfig.h"
 #include "ofxProgressiveTextureLoad.h"
 #include "ProgressiveTextureLoadQueue.h"
+#include <array>
 #include <limits>
 
 #if __cplusplus>=201103L || defined(_MSC_VER)
@@ -172,8 +173,8 @@ public:
  	//How many textures does this object have (as specified on setup())
 
 	int getNumTextures(){
-        return textures.size();
-    }
+		return imageCount;
+	}
 
 	int getRetainCount(TexturedObjectSize s = TEXTURE_ORIGINAL, int index = 0); //how many loads are on that textures
 	int getTotalLoadCount(TexturedObjectSize s = TEXTURE_ORIGINAL, int index = 0); //how many times has been loaded since created
@@ -233,7 +234,7 @@ private:
 		std::vector<float>										scheduledUnloads;
 		TextureState										state;
 		ofxProgressiveTextureLoad*							loader;
-		ofTexture *											texture;
+		std::unique_ptr<ofTexture>								texture;
 		int													loadCount;		//textures held by external objects
 		int													totalLoadCount; //total tex loaded over time
 
@@ -242,32 +243,26 @@ private:
 		bool								errorLoading;
 		bool								canceledLoad;
 		bool								readyToDraw; // drawable, but not with all the resolution yet. will progressively get sharper
-		TextureUnit(){
+		TextureUnit(TexturedObjectSize size, int index)
+		: size(size), index(index), texture(new ofTexture()){
 			state = IDLE;
 			loadCount = totalLoadCount = 0;
 			loader = NULL;
-			texture = NULL;
 			readyToDraw = fullyloaded = errorLoading = canceledLoad = false;
 		}
 	};
 
-	struct TexturedObjectSizeUnit{
-		std::map<TexturedObjectSize, TextureUnit> sizes;
-	};
+	void setupTextures(int numTextures, const TexturedObjectSize* sizes, size_t sizeCount);
+	TextureUnit* findTextureUnit(TexturedObjectSize size, int index);
 
-	struct TextureInfo{
-		int index;
-		TexturedObjectSize size;
-	};
+	// Each image uses the same slots, laid out consecutively in size order.
+	std::array<int, TEXTURE_OBJECT_NUM_SIZES> sizeSlots{};
+	size_t sizesPerImage = 0;
+	int imageCount = 0;
+	std::vector<TextureUnit> textures;
 
-	bool textureExists(TexturedObjectSize s, int index);
-
-	std::vector<TexturedObjectSizeUnit> textures;
-	//vector of structs that holds all images of that object,
-	//each image has several sizes available.
-
-	//given a texture file path, store its ID and imgSize
-	std::map<ofTexture*, TextureInfo> texToTexInfo;
+	// The texture units stay in place after setup, so callbacks can look them up directly.
+	std::unordered_map<ofTexture*, TextureUnit*> textureUnitsByPointer;
 
 	//texture loader callbacks
 	void textureDidLoad(ofxProgressiveTextureLoad::ProgressiveTextureLoadEvent &e);
@@ -293,7 +288,6 @@ private:
 
 	ofTexture* getLoadingTexture();
 
-	void storeTexPathInfo(TextureUnit & u, const std::string & path);
 	void checkLoadCount(TextureUnit & u);
 
 	// ############################################################

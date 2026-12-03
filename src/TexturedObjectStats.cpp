@@ -63,18 +63,18 @@ void TexturedObjectStats::scanTextures(size_t imageBudget){
 	TS_START("Texture Stats");
 	// Each step visits one image (all its sizes) or skips one empty object.
 	for(size_t i = 0; i < imageBudget && nextObject != objects.end(); ++i){
-		const auto & textures = (*nextObject)->textures;
-		if(nextImage < textures.size()){
-			for(const auto & entry : textures[nextImage++].sizes){
-				const auto & unit = entry.second;
+		const auto & object = **nextObject;
+		const size_t imageCount = object.textures.empty() ? 0 : static_cast<size_t>(object.imageCount);
+		if(nextImage < imageCount){
+			const size_t first = nextImage++ * object.sizesPerImage;
+			for(size_t slot = 0; slot < object.sizesPerImage; ++slot){
+				const auto & unit = object.textures[first + slot];
 				if(unit.loadCount <= 0) continue;
 
 				++pending.loadedTexturesCount;
-				if(entry.first >= 0 && entry.first < TEXTURE_OBJECT_NUM_SIZES){
-					++pending.countBySize[entry.first];
-				}
-				const ofTexture * tex = unit.texture;
-				if(!tex || !tex->isAllocated()) continue;
+				++pending.countBySize[unit.size];
+				const ofTexture * tex = unit.texture.get();
+				if(!tex->isAllocated()) continue;
 
 				++pending.loadedTextureRealCount;
 				const auto & data = tex->texData;
@@ -84,7 +84,7 @@ void TexturedObjectStats::scanTextures(size_t imageBudget){
 				pending.bytesInGPU += bytes + (tex->hasMipmap() ? bytes / 3 : 0);
 			}
 		}
-		if(nextImage == textures.size()){
+		if(nextImage == imageCount){
 			++nextObject;
 			nextImage = 0;
 		}
