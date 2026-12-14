@@ -1,27 +1,21 @@
 #include "ofMain.h"
 #include "ofApp.h"
 
-//========================================================================
-int main( ){
+#include "ofAppGLFWWindow.h"
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 
-	//ofSetCurrentRenderer(ofGLProgrammableRenderer::TYPE);
-
-	ofGLFWWindowSettings winSettings;
-	winSettings.numSamples = 0;
-	int w = 1380;
-	int h = 1000;
-	#if OF_VERSION_MINOR < 10
-	winSettings.width = w;
-	winSettings.height = w;
-	#else
-	winSettings.setSize(w, h);
-	#endif
-
-	shared_ptr<ofAppBaseWindow> win = ofCreateWindow(winSettings);	// sets up the opengl context!
-	((ofAppGLFWWindow*)win.get())->setMultiDisplayFullscreen(true);
-
-	// 10 x 1 screens
-	//ofSetupOpenGL(&win, w, h, OF_WINDOW /*OF_FULLSCREEN*/);	// <-------- setup the GL context
-	ofRunApp(win, shared_ptr<ofBaseApp>(new ofApp()));
-	ofRunMainLoop();
+int main(){
+	ofGLFWWindowSettings settings;
+	settings.numSamples = 0;
+	settings.setGLVersion(3, 2);
+	settings.title = "ofxTexturedObject";
+	settings.setSize(1220, 800);
+	auto window = std::dynamic_pointer_cast<ofAppGLFWWindow>(ofCreateWindow(settings));
+	if(!window) return 1;
+	window->setMultiDisplayFullscreen(true);
+	// GLFW uses logical window dimensions on Retina displays.
+	glfwSetWindowSize(window->getGLFWWindow(), 1220, 800);
+	ofRunApp(window, std::make_shared<ofApp>());
+	return ofRunMainLoop();
 }

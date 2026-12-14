@@ -18,7 +18,7 @@ using namespace std;
 
 TexturedObject::TexturedObject(){
 	hasBeenSetup = false;
-	resizeQuality = CV_INTER_CUBIC;
+	resizeQuality = ofxProgressiveTextureLoad::RESIZE_CUBIC;
 }
 
 

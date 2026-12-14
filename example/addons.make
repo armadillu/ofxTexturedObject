@@ -5,6 +5,6 @@ ofxPoco
 ofxOsc
 ofxXmlSettings
 ofxProgressiveTextureLoad
-ofxOpenCv
 ofxScreenSetup
 ofxTexturedObject
+ofxDearImGui

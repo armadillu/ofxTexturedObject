@@ -17,25 +17,26 @@ class MyTexturedObject : public TexturedObject{
 
 public:
 
-	void setup(string imgPath_){
+	bool setup(string imgPath_){
+		TexturedObject::setup(1, TEXTURE_ORIGINAL);
 		imgPath = imgPath_;
 
 		//note how we load the img pixels once through OF to find out the img dimensions
 		//this is the worst but easiest option to know beforehand how large the tex will be b4 its loaded
-		ofPixels pix; ofLoadImage(pix, imgPath);
+		ofPixels pix;
+		if(!ofLoadImage(pix, imgPath)) return false;
 		imgSize.x = pix.getWidth();
 		imgSize.y = pix.getHeight();
 
-		TexturedObject::setup(1, TEXTURE_ORIGINAL);
-
 		//this is important in terms of memory usage - resizing large images to create mipmaps
 		//takes a lot of memory - especially in 32 bit mode you can quickly run out of RAM
-		TexturedObject::setResizeQuality(CV_INTER_AREA);
+		TexturedObject::setResizeQuality(ofxProgressiveTextureLoad::RESIZE_AREA);
+		return true;
 	}
 
-
-	void update(float currentTime){
-		TexturedObject::update(currentTime);
+	void copySource(const MyTexturedObject & source){
+		imgPath = source.imgPath;
+		imgSize = source.imgSize;
 	}
 
 

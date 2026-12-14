@@ -4,6 +4,7 @@
 
 #include "ofMain.h"
 #include "CustomApp.h"
+#include "CacheComparison.h"
 
 #if CHECK_MEM_USE
 	#include "ofxMemoryUsage.h"
@@ -50,7 +51,14 @@ public:
 	float speedFactor = 10.0;
 	float texLoadTimePerFrame = 0.1f;
 	float texUnloadDelay = 0.0f;
-	bool resetAll;
+	bool resetAll = false;
+	bool showComparison = true;
+	bool wasComparing = true;
+	bool useMipmapCache = true;
+	int cacheBudgetMiB = 100;
+	float comparisonUploadMs = 1.f;
+	int previewLongEdge = 128;
+	CacheComparison comparison;
 	bool loadMipMaps = true;
 	float windowSizeY = 400;
 	float windowSizeX = 400;
@@ -64,7 +72,7 @@ public:
 	ofxHistoryPlot * memPlot;
 	#endif
 
-	int resizeQuality = CV_INTER_AREA; // CV_INTER_NN, CV_INTER_LINEAR, CV_INTER_CUBIC*, CV_INTER_AREA, CV_INTER_LANCZOS4
+	int resizeQuality = ofxProgressiveTextureLoad::RESIZE_AREA;
 
 
 };

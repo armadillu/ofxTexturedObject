@@ -52,6 +52,8 @@ void ofApp::setup(){
 	ProgressiveTextureLoadQueue * q = ProgressiveTextureLoadQueue::instance();
 	q->setVerbose(false);
 
+	q->setMipmapCache(comparison.directory, uint64_t(cacheBudgetMiB) << 20);
+
 	// Setup our TexturedObjects /////////////////////////////////
 
 	ofDirectory dir;
@@ -60,7 +62,7 @@ void ofApp::setup(){
 	dir.allowExt("png");
 
 	dir.listDir("images");
-	int n = dir.numFiles();
+	int n = dir.size();
 	for(int i = 0; i < n; i++){
 		imagePaths.push_back(dir.getPath(i));
 	}
@@ -68,20 +70,24 @@ void ofApp::setup(){
 	//create TextureObjects
 	for(auto & path : imagePaths){
 		MyTexturedObject* o = new MyTexturedObject();
-		o->setup(path);
-		textureObjects.push_back(o);
+		if(o->setup(path)){
+			textureObjects.push_back(o);
+		}else{
+			ofLogWarning("ofxTexturedObject") << "Skipping unreadable image " << path;
+			o->deleteWithGC();
+		}
 	}
 
 	//create Screen Objects
-	for(int i = 0; i < numObj; i++){
+	for(int i = 0; !textureObjects.empty() && i < numObj; i++){
 		MyScreenObject* o = new MyScreenObject();
 		auto randomTexObject = textureObjects[i%(textureObjects.size())];
 		o->setup(randomTexObject, screen, objSize);
 		screenObjects.push_back(o);
 	}
 
-	//start ofxRemoteUI Server
-	RUI_SETUP();
+	comparison.setup(textureObjects);
+	ofLogNotice("ofxTexturedObject") << "Mipmap cache directory " << comparison.directory;
 
 	maxTexRequestsPerFrame = 20;
 	RUI_NEW_GROUP("TEXTURE LOADER");
@@ -94,13 +100,19 @@ void ofApp::setup(){
 
 	RUI_SHARE_PARAM(loadMipMaps);
 	vector<string> list;
-	list.push_back("CV_INTER_NN");
-	list.push_back("CV_INTER_LINEAR");
-	list.push_back("CV_INTER_CUBIC");
-	list.push_back("CV_INTER_AREA");
-	list.push_back("CV_INTER_LANCZOS4");
-	resizeQuality = CV_INTER_NN;
-	RUI_SHARE_ENUM_PARAM(resizeQuality, CV_INTER_NN, CV_INTER_LANCZOS4, list );
+	list.push_back("RESIZE_NEAREST");
+	list.push_back("RESIZE_LINEAR");
+	list.push_back("RESIZE_CUBIC");
+	list.push_back("RESIZE_AREA");
+	list.push_back("RESIZE_LANCZOS4");
+	resizeQuality = ofxProgressiveTextureLoad::RESIZE_NEAREST;
+	RUI_SHARE_ENUM_PARAM(resizeQuality, ofxProgressiveTextureLoad::RESIZE_NEAREST, ofxProgressiveTextureLoad::RESIZE_LANCZOS4, list );
+
+	RUI_NEW_GROUP("MIPMAP CACHE");
+	RUI_SHARE_PARAM(useMipmapCache);
+	RUI_SHARE_PARAM(cacheBudgetMiB, 1, 4096);
+	RUI_SHARE_PARAM(comparisonUploadMs, 0.02, 10.0);
+	RUI_SHARE_PARAM(previewLongEdge, 1, 2048);
 
 	RUI_NEW_GROUP("APP");
 
@@ -113,13 +125,21 @@ void ofApp::setup(){
 
 	TIME_SAMPLE_SET_FRAMERATE(60);
 	TIME_SAMPLE_ENABLE();
+	TIME_SAMPLE_GET_INSTANCE()->setAutoDraw(false);
 	TIME_SAMPLE_SET_DRAW_LOCATION(TIME_MEASUREMENTS_TOP_RIGHT);
 }
 
 
 void ofApp::update(){
 
-	TSGL_START("gl u");
+	if(wasComparing != showComparison){
+		wasComparing = showComparison;
+		TIME_SAMPLE_GET_INSTANCE()->setAutoDraw(!showComparison);
+		if(showComparison) comparison.reload();
+		else if(!comparison.busy()) comparison.hide();
+	}
+	// ofxTimeMeasurements drains GPU queries when it draws the moving-scene overlay.
+	if(!showComparison){ TSGL_START_NIF("gl u"); }
 
 	float dt = 0.016666;
 	#if CHECK_MEM_USE
@@ -136,10 +156,14 @@ void ofApp::update(){
 
 	//UPDATE ProgressiveTextureLoadQueue settings
 	ProgressiveTextureLoadQueue * q = ProgressiveTextureLoadQueue::instance();
-	q->setTargetTimePerFrame( texLoadTimePerFrame );	//spend at most 'x' milis loading textures per frame
+	const bool comparing = showComparison || comparison.busy();
+	const uint64_t budget = uint64_t(cacheBudgetMiB) << 20;
+	q->setMipmapCache(comparison.directory, useMipmapCache ? budget : 0);
+	q->setFirstDrawableMipSize(previewLongEdge);
+	q->setTargetTimePerFrame(comparing ? comparisonUploadMs : texLoadTimePerFrame);	//spend at most 'x' milis loading textures per frame
 	q->setBytesPerLoop(bytesPerLoop);
-	q->setMaximumRequestsPerFrame(maxTexRequestsPerFrame);
-	q->setMaxThreads( maxThreads ); //N threads loading images in the bg
+	q->setMaximumRequestsPerFrame(comparing ? 2 : maxTexRequestsPerFrame);
+	q->setMaxThreads(comparing ? 2 : maxThreads); //N threads loading images in the bg
 	TexturedObjectConfig::one().setDefaultTextureUnloadDelay(texUnloadDelay);
 
 	if(resetAll){
@@ -153,21 +177,32 @@ void ofApp::update(){
 	TS_START("texObjects");
 	float timeNow = ofGetElapsedTimef();
 	for(auto s : textureObjects){
+		s->setResizeQuality(resizeQuality);
 		s->update(timeNow);
 	}
 	TS_STOP("texObjects");
 
-	TS_START("screenObjects");
-	for(auto s : screenObjects){
-		s->update(dt, speedFactor, loadMipMaps);
+	TS_START_NIF("screenObjects");
+	if(comparing){
+		comparison.update(textureObjects, resizeQuality, budget);
+		if(!showComparison && !comparison.busy()) comparison.hide();
+	}else{
+		for(auto s : screenObjects){
+			s->update(dt, speedFactor, loadMipMaps);
+		}
 	}
-	TS_STOP("screenObjects");
+	TS_STOP_NIF("screenObjects");
 
-	TSGL_STOP("gl u");
+	if(!showComparison){ TSGL_STOP_NIF("gl u"); }
 }
 
 
 void ofApp::draw(){
+
+	if(showComparison){
+		comparison.draw(showComparison);
+		return;
+	}
 
 	ofSetColor(255);
 	ofNoFill();
@@ -178,6 +213,8 @@ void ofApp::draw(){
 		s->draw();
 	}
 
+	ofDrawBitmapStringHighlight(string("[M] Cache comparison     Moving objects  /  disk cache ") +
+		(useMipmapCache && loadMipMaps ? "on" : "off"), 20, 18);
 	int y = 40;
 	int x = 20;
 
@@ -205,10 +242,15 @@ void ofApp::draw(){
 	int dh = 120;
 	memPlot->draw(0, ofGetHeight() - dh, ofGetWidth(), dh);
 	#endif
+
+	ofxTimeMeasurements::drawSmoothFpsClock( 100, ofGetHeight() - 100, 80);
 }
 
 
 void ofApp::keyPressed(int key){
+
+	if(key == 'm') showComparison = !showComparison;
+	if(showComparison && key == ' ') comparison.reload();
 
 	if(key == 'w'){
 		screenSetup.cycleToNextScreenMode();
@@ -221,6 +263,8 @@ void ofApp::keyPressed(int key){
 }
 
 void ofApp::exit() {
+
+	comparison.exit();
 
 	for (auto t : textureObjects) {
 		if (t->isLoadingTextures()) {

@@ -111,11 +111,7 @@ public:
 
 	// CONFIG //////////////////////////////////////////////////////////////////////////////////
 
-	/**
-	 Used when resizing original image to create mipmaps, can be:
-	 CV_INTER_NN, CV_INTER_LINEAR, CV_INTER_CUBIC, CV_INTER_AREA
-	 defaults to CV_INTER_CUBIC
-	 **/
+	// Mipmap filter from ofxProgressiveTextureLoad::ResizeQuality. Defaults to RESIZE_CUBIC.
 
 	void setResizeQuality(int resizeQ){ resizeQuality = resizeQ; }
 
